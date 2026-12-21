@@ -15,11 +15,12 @@ def register(sub):
     p.add_argument("action", choices=["plan", "pilot", "run", "status"])
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--roots", type=Path, nargs="+")
+    p.add_argument("--index-only", action="store_true", help="stat each run immediately before submission")
     p.add_argument("--max-active", type=int, default=40)
     p.add_argument("--yes", action="store_true")
 
 
-def prepare(cfg, base, roots):
+def prepare(cfg, base, roots, index_only=False):
     plans = {}
     for root in roots:
         root = root.resolve()
@@ -30,12 +31,16 @@ def prepare(cfg, base, roots):
             key = root.name + "/" + pkg
             if key in plans:
                 raise ValueError("duplicate round")
-            args = Namespace(pkg=pkg, dates=dates, runs=None, file=None, merged_root=root)
+            args = Namespace(pkg=pkg, dates=dates, runs=None, file=None, merged_root=root, index_only=index_only)
             plan = history.make_plan(cfg, args)
             if not plan["jobs"]:
                 raise ValueError("no jobs for " + key)
             # Use the smallest complete run for validation. Keep the remainder chronological.
-            first = min(plan["jobs"], key=lambda j: sum(f[1] for f in j["inputs"]))
+            if index_only:
+                candidates = sorted(plan["jobs"], key=lambda j: len(j["inputs"]))[:64]
+                first = min(candidates, key=lambda j: sum(Path(f[0]).stat().st_size for f in j["inputs"]))
+            else:
+                first = min(plan["jobs"], key=lambda j: sum(f[1] for f in j["inputs"]))
             plan["jobs"].remove(first)
             plan["jobs"].insert(0, first)
             plan["root"] = str(root)
@@ -102,11 +107,13 @@ def tick(base, plans, records, limit, pilot):
             path = state_path(base, key, job)
             if path.exists():
                 raise RuntimeError("unexpected state " + str(path))
+            checked = []
             for name, size, stamp in job["inputs"]:
                 stat = Path(name).stat()
-                if (stat.st_size, stat.st_mtime_ns) != (size, stamp):
+                if not stat.st_size or (size is not None and (stat.st_size, stat.st_mtime_ns) != (size, stamp)):
                     raise ValueError("RAW changed: " + name)
-            rec = records[key, job["run"]] = {"date": job["date"], "run": job["run"]}
+                checked.append([name, stat.st_size, stat.st_mtime_ns])
+            rec = records[key, job["run"]] = {"date": job["date"], "run": job["run"], "inputs": checked}
             history.submit(plans[key], job, path.parent.parent, rec, lambda: util.write_json(path, rec))
             print(util.iso(), key, job["date"], job["run"], rec["status"], rec["job_id"], flush=True)
             slots -= 1
@@ -129,7 +136,7 @@ def main(cfg, args):
         if args.action == "plan":
             if manifest.exists() or not args.roots:
                 raise SystemExit("provide --roots and a new output location")
-            prepare(cfg, base, args.roots)
+            prepare(cfg, base, args.roots, args.index_only)
             return 0
         if not args.yes or args.max_active < 1:
             raise SystemExit("requires --yes and positive --max-active")

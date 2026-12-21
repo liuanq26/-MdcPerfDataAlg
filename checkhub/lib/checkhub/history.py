@@ -59,7 +59,7 @@ def fingerprint(files):
     return {str(f): util.sha256(f) for f in files}
 
 
-def scan(data, date):
+def scan(data, date, index_only=False):
     folder = Path(data["raw_dir"].format(date=date)).absolute()
     pattern = re.compile(data["run_regex"])
     found = defaultdict(list)
@@ -67,7 +67,9 @@ def scan(data, date):
         return found
     for path in sorted(folder.glob(data["file_glob"])):
         match = pattern.search(path.name)
-        if match and path.is_file():
+        if match and index_only:
+            found[int(match.group(1))].append([str(path), None, None])
+        elif match and path.is_file():
             stat = path.stat()
             found[int(match.group(1))].append([str(path), stat.st_size, stat.st_mtime_ns])
     return found
@@ -92,7 +94,7 @@ def make_plan(cfg, args):
         dates = {p.name for p in base.iterdir() if re.fullmatch(r"\d{6}", p.name) and p.is_dir()}
     tasks, empty = {}, []
     for date in sorted(dates):
-        found = scan(data, date)
+        found = scan(data, date, getattr(args, "index_only", False))
         if not found:
             empty.append(date)
         for run, inputs in found.items():

@@ -153,13 +153,14 @@ class History(unittest.TestCase):
         out = self.root/"output"
         def invoke(action, *args):
             return cli.main(["--home", str(self.home), "rounds", action, "--output", str(out)] + list(args))
-        invoke("plan", "--roots", str(root))
+        invoke("plan", "--roots", str(root), "--index-only")
         invoke("pilot", "--yes")
         invoke("pilot", "--yes")
         self.assertEqual(len((self.root/"calls").read_text().splitlines()), 2)
         plans = history.load(out/"plans.json")
         records = rounds.read_records(out, plans)
         for rec in records.values():
+            self.assertEqual(rec["inputs"][0][1], 1)
             rec["status"] = "verified"
         rounds.tick(out, plans, records, 1, False)
         self.assertEqual(len((self.root/"calls").read_text().splitlines()), 3)
