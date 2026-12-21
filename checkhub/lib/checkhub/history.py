@@ -77,6 +77,9 @@ def make_plan(cfg, args):
     pkg = requests.package(cfg, args.pkg)
     settings = config.yaml_load(pkg.config_file)
     data, batch = settings["data"], settings["batch"]
+    if getattr(args, "merged_root", None):
+        data = dict(raw_dir=str(args.merged_root / "{date}"), file_glob="run_*_All_*.raw",
+                    run_regex=r"^run_([0-9]+)_All_.*[.]raw$")
     items = list(args.runs or [])
     if args.file:
         items.extend(line.split("#")[0] for line in args.file.read_text().splitlines())

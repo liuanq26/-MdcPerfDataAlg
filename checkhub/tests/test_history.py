@@ -142,3 +142,24 @@ class History(unittest.TestCase):
             self.assertEqual(self.invoke("submit", self.id, "--yes")[0], 1)
         self.assertEqual(self.state()["status"], "review")
         self.assertFalse((self.folder/"run-11.json").exists())
+
+    def test_merged_rounds(self):
+        from checkhub import rounds
+        root = self.root/"round18"
+        day = root/"250521"
+        day.mkdir(parents=True)
+        for name in ["run_0012_All_file1.raw", "run_0012_All_merge0_file2.raw", "run_13_All_file1.raw", "101raw"]:
+            (day/name).write_text("x")
+        out = self.root/"output"
+        def invoke(action, *args):
+            return cli.main(["--home", str(self.home), "rounds", action, "--output", str(out)] + list(args))
+        invoke("plan", "--roots", str(root))
+        invoke("pilot", "--yes")
+        invoke("pilot", "--yes")
+        self.assertEqual(len((self.root/"calls").read_text().splitlines()), 2)
+        plans = history.load(out/"plans.json")
+        records = rounds.read_records(out, plans)
+        for rec in records.values():
+            rec["status"] = "verified"
+        rounds.tick(out, plans, records, 1, False)
+        self.assertEqual(len((self.root/"calls").read_text().splitlines()), 3)

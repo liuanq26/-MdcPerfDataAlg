@@ -527,7 +527,7 @@ def cmd_site(cfg, args):
 
 # ---------------------------------------------------------------------------
 def build_parser():
-    from . import history
+    from . import history, rounds
     ap = argparse.ArgumentParser(prog="checkhub", description="MDC check package hub")
     ap.add_argument("-V", "--version", action="version", version="checkhub %s" % __version__)
     ap.add_argument("--home", help="hub root (default: $CHECKHUB_HOME or repo root)")
@@ -543,6 +543,7 @@ def build_parser():
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8766)
     history.register(sub)
+    rounds.register(sub)
     p = sub.add_parser("batch", help="按日期批量提交 BOSS 作业")
     p.add_argument("action", choices=["plan", "submit", "create", "show", "cleanup"])
     p.add_argument("--pkg")
@@ -651,9 +652,10 @@ def main(argv=None):
     root = args.home or os.environ.get("CHECKHUB_HOME") or os.path.join(
         os.path.dirname(__file__), "..", "..")
     cfg = config_mod.Config(path=args.config or config_mod.default_config_path(root), root=root)
-    from . import history
+    from . import history, rounds
     handler = {
         "history": history.main,
+        "rounds": rounds.main,
         "discover": cmd_discover, "doctor": cmd_doctor, "params": cmd_params,
         "api": cmd_api, "batch": cmd_batch,
         "export": cmd_export, "index": cmd_index, "verify": cmd_verify, "pages": cmd_pages,
