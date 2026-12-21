@@ -1,4 +1,5 @@
 # checkhub 使用说明
+历史 Run 批量生产请见 [HISTORY.md](HISTORY.md)。
 
 checkhub 是 MDC 检查包中枢，管理 `noise_check`、`oldcal_check` 的执行、结果导出和网站数据。新版实验流程支持**一次请求多个明确日期**，由 daemon 调用原包的 BOSS 提交流程，再收集 ROOT 产物、运行原检查程序、导出网站 JSON。
 
