@@ -75,23 +75,31 @@ def package(cfg, name):
     raise ValueError("unknown package: %s" % name)
 
 
+def expand_dates(items):
+    """YYMMDD dates and inclusive spans. Never fill gaps between separate dates."""
+    if not isinstance(items, list) or not 1 <= len(items) <= 366:
+        raise ValueError("expected 1..366 dates or date ranges")
+    dates = set()
+    for item in items:
+        if not isinstance(item, str) or not re.fullmatch(r"[0-9]{6}(-[0-9]{6})?", item):
+            raise ValueError("use YYMMDD or YYMMDD-YYMMDD")
+        ends = [datetime.datetime.strptime("20" + x, "%Y%m%d").date() for x in item.split("-")]
+        span = (ends[-1] - ends[0]).days
+        if not 0 <= span < 366:
+            raise ValueError("date range must be ascending and at most 366 days")
+        dates.update((ends[0] + datetime.timedelta(days=i)).strftime("%y%m%d")
+                     for i in range(span + 1))
+        if len(dates) > 366:
+            raise ValueError("at most 366 distinct dates per batch")
+    return sorted(dates)
+
+
 def validate(body):
     if not isinstance(body, dict) or set(body) - {"package", "dates", "params"}:
         raise ValueError("expected package, dates and optional params only")
     if not isinstance(body.get("package"), str):
         raise ValueError("package must be a string")
-    dates = body.get("dates")
-    if not isinstance(dates, list) or not 1 <= len(dates) <= 366:
-        raise ValueError("dates must contain 1..366 explicit YYMMDD dates")
-    for date in dates:
-        if not isinstance(date, str) or not re.fullmatch(r"\d{6}", date):
-            raise ValueError("dates must be YYMMDD strings")
-        try:
-            parsed = datetime.datetime.strptime(date, "%y%m%d")
-        except ValueError:
-            raise ValueError("invalid calendar date: %s" % date)
-        if parsed.strftime("%y%m%d") != date:
-            raise ValueError("invalid calendar date: %s" % date)
+    dates = expand_dates(body.get("dates"))
     values = body.get("params", {})
     if not isinstance(values, dict) or set(values) - set(params.GLOBALS):
         raise ValueError("unsupported parameter")
@@ -100,10 +108,10 @@ def validate(body):
             raise ValueError("parameters must be finite numbers")
         if value < 0 or (key in ("m", "min_runs") and (value < 1 or int(value) != value)):
             raise ValueError("invalid parameter: %s" % key)
-    return {"package": body["package"], "dates": sorted(set(dates)), "params": values}
+    return {"package": body["package"], "dates": dates, "params": values}
 
 
-def plan(cfg, body):
+def plan(cfg, body, skipped=None):
     body = validate(body)
     pkg = package(cfg, body["package"])
     pcfg = config.yaml_load(pkg.config_file)
@@ -119,7 +127,10 @@ def plan(cfg, body):
     for date in body["dates"]:
         raw = raw_pattern.format(date=date)
         if not os.path.isdir(raw):
-            raise ValueError("raw data directory missing: %s" % raw)
+            if skipped is None:
+                raise ValueError("raw data directory missing: %s" % raw)
+            skipped[date] = "RAW 目录缺失"
+            continue
         inputs = []
         for name in sorted(os.listdir(raw)):
             path = os.path.join(raw, name)
@@ -129,7 +140,17 @@ def plan(cfg, body):
                 inputs.append({"path": path, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns})
         runs = sorted({int(run_re.search(os.path.basename(f["path"])).group(1)) for f in inputs})
         if not runs:
-            raise ValueError("no input runs for %s" % date)
+            if skipped is None:
+                raise ValueError("no input runs for %s" % date)
+            skipped[date] = "无匹配 RAW 文件"
+            continue
+        if skipped is not None:
+            if scheduler.date_runs(pkg, date):
+                skipped[date] = "已有作业脚本"
+                continue
+            if any(os.path.exists(os.path.join(pkg.hist_dir, "hist%d.root" % r)) for r in runs):
+                skipped[date] = "已有 ROOT 输出"
+                continue
         dates.append({"date": date, "runs": runs, "raw_dir": raw, "inputs": inputs,
                       "command": runner.command(pkg, "submit", [date]),
                       "cwd": pkg.path, "result_dir": os.path.join(pkg.result, date)})
@@ -141,37 +162,75 @@ def plan(cfg, body):
             "note": "auto-approved on create; daemon submits under its BOSS environment."}
 
 
+def date_batch(cfg, body, submit=False):
+    body = validate(body)
+    skipped = {}
+    proposed = plan(cfg, body, skipped)
+    store = Store(cfg) if submit else None
+    db = None
+    try:
+        if store:
+            db = store.db
+            db.execute("BEGIN IMMEDIATE")
+        elif os.path.isfile(os.path.join(cfg.state, "requests.db")):
+            from pathlib import Path
+            db = sqlite3.connect((Path(cfg.state) / "requests.db").resolve().as_uri() + "?mode=ro", uri=True)
+        if db:
+            rows = db.execute("""
+                SELECT DISTINCT r.payload, t.date FROM requests r
+                JOIN tasks t ON r.id=t.request_id
+                WHERE t.status NOT IN ('failed','success')
+            """)
+            for payload, date in rows:
+                if date in body["dates"] and json.loads(payload)["package"] == body["package"]:
+                    skipped[date] = "已在队列中或待核查"
+        dates = [d for d in proposed["dates"] if d["date"] not in skipped]
+        proposed["dates"] = dates
+        proposed["jobs"] = sum(len(d["runs"]) for d in dates)
+        body["dates"] = [d["date"] for d in dates]
+        result = {"plan": proposed, "skipped": skipped, "id": None}
+        if submit and dates:
+            result["id"] = _enqueue(store, body, proposed)["id"]
+        return result
+    finally:
+        if db:
+            db.close()
+
+
 def create(cfg, body):
     body = validate(body)
     proposed = plan(cfg, body)
-    fingerprint = hashlib.sha256(json.dumps([body, proposed], sort_keys=True).encode()).hexdigest()
     store = Store(cfg)
     try:
         store.db.execute("BEGIN IMMEDIATE")
-        row = store.db.execute("SELECT id FROM requests WHERE fingerprint=? AND status IN "
-                               "('awaiting_approval','approved')", (fingerprint,)).fetchone()
-        if row:
-            existing = store.get(row["id"])
-            if existing["status"] not in ("success", "failed", "partial_success"):
-                return existing
-        request_id = uuid.uuid4().hex
-        store.db.execute("INSERT INTO requests VALUES (?,?,?,?,?,?)",
-                         (request_id, fingerprint, json.dumps(body), json.dumps(proposed),
-                          "approved", util.iso()))
-        for date in body["dates"]:
-            store.db.execute("INSERT INTO tasks VALUES (?,?,?,?,?,?)",
-                             (uuid.uuid4().hex, request_id, date, "queued", util.iso(), "{}"))
-        store.db.commit()
-        return store.get(request_id)
+        return _enqueue(store, body, proposed)
     finally:
         store.close()
+
+
+def _enqueue(store, body, proposed):
+    fingerprint = hashlib.sha256(json.dumps([body, proposed], sort_keys=True).encode()).hexdigest()
+    row = store.db.execute("SELECT id FROM requests WHERE fingerprint=? AND status IN "
+                           "('awaiting_approval','approved')", (fingerprint,)).fetchone()
+    if row:
+        existing = store.get(row["id"])
+        if existing["status"] not in ("success", "failed", "partial_success"):
+            return existing
+    request_id = uuid.uuid4().hex
+    store.db.execute("INSERT INTO requests VALUES (?,?,?,?,?,?)",
+                     (request_id, fingerprint, json.dumps(body), json.dumps(proposed),
+                      "approved", util.iso()))
+    for date in body["dates"]:
+        store.db.execute("INSERT INTO tasks VALUES (?,?,?,?,?,?)",
+                         (uuid.uuid4().hex, request_id, date, "queued", util.iso(), "{}"))
+    store.db.commit()
+    return store.get(request_id)
 
 
 def cleanup(cfg, retention_days=None):
     """Delete requests older than `retention_days` (default: requests.retention_days).
 
-    A request with a task still in `waiting` has live jobs in the scheduler and is
-    never dropped. Returns the list of deleted request ids.
+    Preserve queued, active and unresolved tasks regardless of age.
     """
     if retention_days is None:
         retention_days = int(cfg.get("requests.retention_days", 1) or 0)
@@ -189,7 +248,7 @@ def cleanup(cfg, retention_days=None):
             except (TypeError, ValueError):
                 continue
             request = store.get(row["id"])
-            if any(t["status"] == "waiting" for t in request["tasks"]):
+            if any(t["status"] not in ("success", "failed") for t in request["tasks"]):
                 continue
             _delete_request(cfg, store, row["id"])
             deleted.append(row["id"])
@@ -263,11 +322,14 @@ def process_task(cfg, store, request, pkg, task):
     util.mkdirs(folder)
     detail["provenance"] = os.path.join(folder, "datachain.json")
     if task["status"] == "queued":
-        if plan(cfg, request["payload"]) != request["plan"]:
+        expected = dict(request["plan"], dates=[target], jobs=len(runs))
+        if plan(cfg, dict(request["payload"], dates=[date])) != expected:
             raise ValueError("approved plan changed; submission blocked")
         # Never invoke noise's smart resubmit branch, which can delete date folders.
         if scheduler.date_runs(pkg, date):
             raise ValueError("existing date jobs found; review/reuse explicitly instead of resubmitting")
+        if any(os.path.exists(os.path.join(pkg.hist_dir, "hist%d.root" % r)) for r in runs):
+            raise ValueError("existing ROOT output; refusing to overwrite")
         detail.update({"runs": runs, "submit_command": target["command"],
                        "submit_log": os.path.join(folder, "submit.log"), "started": util.iso()})
         store.update(task["id"], "submitting", detail)

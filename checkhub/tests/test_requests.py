@@ -42,6 +42,50 @@ class RequestsTest(unittest.TestCase):
     def body(self):
         return {"package": "demo", "dates": ["261103", "261101", "261103"], "params": {"m": 100}}
 
+    def test_calendar(self):
+        self.assertEqual(requests.expand_dates(["240228-240301", "240229", "240303"]),
+                         ["240228", "240229", "240301", "240303"])
+        self.assertEqual(requests.expand_dates(["261231-270101"]), ["261231", "270101"])
+        for value in ("260229", "261103-261101", "260101-271231", "261101-"):
+            with self.assertRaises(ValueError):
+                requests.expand_dates([value])
+
+    def test_date_queue(self):
+        body = {"package": "demo", "dates": ["261101-261103", "261101"]}
+        preview = requests.date_batch(self.cfg, body)
+        self.assertEqual(preview["plan"]["jobs"], 2)
+        self.assertEqual(list(preview["skipped"]), ["261102"])
+        self.assertFalse(os.path.exists(self.cfg.state))
+        first = requests.date_batch(self.cfg, dict(body, dates=["261101"]), True)
+        second = requests.date_batch(self.cfg, body, True)
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual([d["date"] for d in second["plan"]["dates"]], ["261103"])
+        self.assertIsNone(requests.date_batch(self.cfg, body, True)["id"])
+        self.assertEqual(requests.date_batch(self.cfg, body)["plan"]["jobs"], 0)
+
+    def test_day_isolation(self):
+        body = {"package": "demo", "dates": ["261101-261103"]}
+        result = requests.date_batch(self.cfg, body, True)
+        os.unlink(os.path.join(self.root, "raw", "261103", "run_12_GBB.raw"))
+        with mock.patch.object(requests.util, "run", return_value=(1, "mock")) as run:
+            requests.execute_tick(self.cfg)
+            self.assertEqual(run.call_args[0][0][1:], ["261101", "--yes"])
+        store = requests.Store(self.cfg)
+        self.assertEqual([t["status"] for t in store.get(result["id"])["tasks"]],
+                         ["needs_review", "queued"])
+        store.close()
+
+    def test_preserve_existing_outputs(self):
+        hist = os.path.join(self.root, "result", "hist")
+        os.makedirs(hist)
+        open(os.path.join(hist, "hist10.root"), "w").close()
+        folder = os.path.join(self.root, "result", "261103")
+        os.makedirs(folder)
+        open(os.path.join(folder, "rec12.txt"), "w").close()
+        result = requests.date_batch(self.cfg, self.body(), True)
+        self.assertIsNone(result["id"])
+        self.assertEqual(len(result["skipped"]), 2)
+
     def test_validation(self):
         for dates in (["261132"], [261101], [], ["26111"]):
             with self.assertRaises(ValueError):
@@ -79,6 +123,11 @@ class RequestsTest(unittest.TestCase):
         store.db.execute("UPDATE requests SET created=? WHERE id=?",
                          (requests.util.iso(requests.util.now() - datetime.timedelta(days=2)), result["id"]))
         store.db.commit()
+        store.close()
+        self.assertEqual(requests.cleanup(self.cfg), [])
+        store = requests.Store(self.cfg)
+        for task in result["tasks"]:
+            store.update(task["id"], "success", {})
         store.close()
         self.assertEqual(requests.cleanup(self.cfg), [result["id"]])
         self.assertFalse(os.path.isdir(folder))

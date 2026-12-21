@@ -458,6 +458,33 @@ def cmd_api(cfg, args):
 def cmd_batch(cfg, args):
     import json
     from . import requests
+    if args.action in ("plan", "submit", "create"):
+        if not args.pkg or not args.dates:
+            raise SystemExit("batch 需要 --pkg 和 --dates")
+    if args.action in ("plan", "submit"):
+        if args.params:
+            raise SystemExit("日期批量提交使用包内参数")
+        if args.action == "submit" and not args.yes:
+            raise SystemExit("请先使用 batch plan 预览，提交时加 --yes")
+        try:
+            info = requests.date_batch(cfg, {"package": args.pkg, "dates": args.dates},
+                                       submit=args.action == "submit")
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        plan = info["plan"]
+        days = {d["date"]: d for d in plan["dates"]}
+        for date in sorted(set(days) | set(info["skipped"])):
+            if date in info["skipped"]:
+                print(date, "跳过", info["skipped"][date])
+            else:
+                day = days[date]
+                print(date, len(day["inputs"]), "RAW", len(day["runs"]), "jobs", day["result_dir"])
+        print(args.pkg, len(days), "days", plan["jobs"], "jobs", len(info["skipped"]), "skipped")
+        if info["id"]:
+            print("queued", info["id"])
+            if not daemon_mod.status(cfg)["running"]:
+                print("守护进程未运行，需在 BOSS 环境执行 ./checkhub daemon start 才会投递")
+        return 0
     if args.action == "create":
         body = {"package": args.pkg, "dates": args.dates, "params": {}}
         if args.params:
@@ -516,10 +543,11 @@ def build_parser():
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8766)
     history.register(sub)
-    p = sub.add_parser("batch", help="explicit-date BOSS batches; create / show / cleanup")
-    p.add_argument("action", choices=["create", "show", "cleanup"])
+    p = sub.add_parser("batch", help="按日期批量提交 BOSS 作业")
+    p.add_argument("action", choices=["plan", "submit", "create", "show", "cleanup"])
     p.add_argument("--pkg")
-    p.add_argument("--dates", nargs="+")
+    p.add_argument("--dates", nargs="+", help="YYMMDD 或 YYMMDD-YYMMDD，可混用")
+    p.add_argument("--yes", action="store_true", help="确认将可用日期加入队列")
     p.add_argument("--params", help="JSON parameter overrides")
     p.add_argument("--id")
     p = sub.add_parser("pages")

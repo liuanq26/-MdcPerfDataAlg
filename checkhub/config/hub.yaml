@@ -45,7 +45,7 @@ scheduler:
   tick_sec: 30
 
 requests:
-  retention_days: 1         # 自动删除超过 N 天的请求（daemon 每 tick 清理；0 = 不清理）
+  retention_days: 1         # 自动删除超过 N 天且全部已结束的请求（daemon 每 tick 清理；0 = 不清理）
 
 shim:
   debounce_min: 10

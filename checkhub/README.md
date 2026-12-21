@@ -1,4 +1,32 @@
 # checkhub 使用说明
+## 按日期批量提交
+
+在已加载 BOSS 环境的集群节点，从 checkhub 目录执行。一个日期对应一次检查包调用，包内会为当天各 Run 生成作业。无需输入 Run 号。
+
+~~~bash
+# 只读预览，含首尾两天
+./checkhub batch plan --pkg noise --dates 261101-261104
+# 仅处理指定的两天
+./checkhub batch plan --pkg oldcal --dates 261101 261104
+# 混合写法，重叠日期自动去重
+./checkhub batch plan --pkg noise --dates 261101-261104 261107
+~~~
+
+日期格式为 YYMMDD，最多选择 366 个不同日期。预览按天显示 RAW 文件数、作业数和结果目录。缺目录、无匹配输入、已有作业脚本、已有直方图或已有未完成任务的日期整天跳过。部分结果需人工核查，避免整天重投。
+
+~~~bash
+./checkhub daemon status
+# 确认已有队列也可以运行后，在 BOSS 环境启动一次
+./checkhub daemon start
+# 按所选日期入队，返回批次号
+./checkhub batch submit --pkg noise --dates 261101-261104 --yes
+./checkhub batch show --id REQUEST_ID
+~~~
+
+提交时重新扫描。返回 queued 表示加入本地队列。守护进程按包逐日投递、等待、检查和导出，单日作业数以预览为准。未启动守护进程时任务保留在队列中。待核查的提交会暂停该包的后续任务。跨天仍在排队的批次不会因为超过保留期被清除。不要同时用 history 或其他入口提交相同数据。
+
+下文的 batch create 是兼容入口，支持同样的日期区间，但遇到缺输入的日期会整体报错。日常批量生产建议用 batch plan 和 batch submit。
+
 历史 Run 批量生产请见 [HISTORY.md](HISTORY.md)。
 
 checkhub 是 MDC 检查包中枢，管理 `noise_check`、`oldcal_check` 的执行、结果导出和网站数据。新版实验流程支持**一次请求多个明确日期**，由 daemon 调用原包的 BOSS 提交流程，再收集 ROOT 产物、运行原检查程序、导出网站 JSON。
