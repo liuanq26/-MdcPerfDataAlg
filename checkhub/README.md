@@ -1,4 +1,18 @@
 # checkhub 使用说明
+
+## 按日期提交两个包
+
+在已加载 BOSS 和 boss.condor 的集群终端，从 checkhub 目录执行。第一行只预览命令，第二行会直接提交，无需逐日确认。
+
+```bash
+./checkhub --list 260918 261216 --dry-run
+./checkhub --list 260918 261216
+```
+
+日期按 20YYMMDD 解析，包含首尾，单日可填两个相同日期。每天依次在包目录运行 `./oldcal_submit.exe YYMMDD --yes` 和 `./noise_check.exe submit YYMMDD --yes`。沿用各包的数据源、输出目录和状态设置。日期不选择 round。示例覆盖 90 天，最多调用 180 次，实际队列作业数取决于各日 Run。预览不扫描 RAW。此命令不限制队列并发，不等待 BOSS 完成，也不收集或发布结果。
+
+调用日志保存在 `state/date-list/YYMMDD-包名.log`。已有调用记录，或包的结果日期目录中已有 rec*.submit.log、rec*.txt.bosslog，会跳过整个包当天的提交。该检查无法识别其他路径的任务或保证部分提交已完整。非零退出、无数据导致的包错误或上次中断需核对，其他日期继续。先检查日志与 hep_q，再决定是否移走对应调用记录。若部分 Run 已投递，勿整日重投。调用成功只表示包返回 0。
+
 合并 RAW 全轮次生产见 [ROUNDS.md](ROUNDS.md)。
 ## 按日期批量提交
 
