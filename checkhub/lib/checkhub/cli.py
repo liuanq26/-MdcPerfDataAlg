@@ -526,13 +526,82 @@ def cmd_site(cfg, args):
 
 
 # ---------------------------------------------------------------------------
+def cmd_date_list(cfg, args):
+    """Dispatch one native submit command per package and calendar day."""
+    import datetime
+    from pathlib import Path
+
+    def parse(value):
+        if re.fullmatch(r"[0-9]{6}", value):
+            try:
+                return datetime.datetime.strptime("20" + value, "%Y%m%d").date()
+            except ValueError:
+                pass
+        raise SystemExit("无效日期 %s，请使用 YYMMDD" % value)
+
+    first, last = parse(args.start), parse(args.end)
+    if first > last:
+        raise SystemExit("开始日期不能晚于结束日期")
+    packages = _packages(cfg)
+    selected = [_pick(packages, name) for name in ("oldcal", "noise")]
+    for pkg in selected:
+        if not pkg.submit or not os.path.isfile(pkg.submit) or not os.access(pkg.submit, os.X_OK):
+            raise SystemExit("提交程序不可执行 %s" % pkg.submit)
+
+    logs = Path(cfg.state) / "date-list"
+    if not args.dry_run:
+        logs.mkdir(parents=True, exist_ok=True)
+    ok = skipped = failed = preview = 0
+    for offset in range((last - first).days + 1):
+        day = (first + datetime.timedelta(days=offset)).strftime("%y%m%d")
+        for pkg in selected:
+            log = logs / ("%s-%s.log" % (day, pkg.name))
+            previous = Path(pkg.result) / day
+            if log.exists() or any(previous.glob("rec*.submit.log")) or any(previous.glob("rec*.txt.bosslog")):
+                print(day, pkg.name, "已有调用记录或作业日志，跳过", log if log.exists() else previous)
+                skipped += 1
+                if log.exists():
+                    with log.open() as saved:
+                        if not saved.read().endswith("\nexit=0\n"):
+                            failed += 1
+                continue
+            command = runner.command(pkg, "submit", [day])
+            print(day, pkg.name, "[预览]" if args.dry_run else "[提交]", *command, flush=True)
+            if args.dry_run:
+                preview += 1
+                continue
+            # Claim before launching. A crash may leave real jobs in the queue.
+            try:
+                record = log.open("x")
+            except FileExistsError:
+                print("其他进程已接管", log)
+                skipped += 1
+                continue
+            with record:
+                print(" ".join(command), file=record, flush=True)
+                (rc, output), _ = runner.run_step(pkg, "submit", [day], quiet=True)
+                record.write(output)
+                record.write("\nexit=%d\n" % rc)
+            if rc:
+                print("调用失败，请核对", log, file=sys.stderr)
+                failed += 1
+            else:
+                ok += 1
+    print("预览 %d  调用成功 %d  跳过 %d  需核对 %d" % (preview, ok, skipped, failed))
+    return int(bool(failed))
+
+
 def build_parser():
     from . import history, rounds
-    ap = argparse.ArgumentParser(prog="checkhub", description="MDC check package hub")
+    ap = argparse.ArgumentParser(prog="checkhub", description="MDC check package hub", epilog="批量提交 ./checkhub --list YYMMDD YYMMDD [--dry-run]")
     ap.add_argument("-V", "--version", action="version", version="checkhub %s" % __version__)
     ap.add_argument("--home", help="hub root (default: $CHECKHUB_HOME or repo root)")
     ap.add_argument("--config", help="config file (default: <home>/config/hub.yaml)")
     sub = ap.add_subparsers(dest="cmd")
+    p = sub.add_parser("date-list", help="逐日提交 oldcal 和 noise，包含首尾日期")
+    p.add_argument("start", metavar="YYMMDD")
+    p.add_argument("end", metavar="YYMMDD")
+    p.add_argument("--dry-run", action="store_true", help="仅预览命令")
 
     sub.add_parser("discover")
     sub.add_parser("doctor")
@@ -647,6 +716,8 @@ def build_parser():
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["--list"]:
+        argv[0] = "date-list"
     ap = build_parser()
     args = ap.parse_args(argv)
     root = args.home or os.environ.get("CHECKHUB_HOME") or os.path.join(
@@ -654,6 +725,7 @@ def main(argv=None):
     cfg = config_mod.Config(path=args.config or config_mod.default_config_path(root), root=root)
     from . import history, rounds
     handler = {
+        "date-list": cmd_date_list,
         "history": history.main,
         "rounds": rounds.main,
         "discover": cmd_discover, "doctor": cmd_doctor, "params": cmd_params,
