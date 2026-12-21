@@ -164,3 +164,24 @@ class History(unittest.TestCase):
             rec["status"] = "verified"
         rounds.tick(out, plans, records, 1, False)
         self.assertEqual(len((self.root/"calls").read_text().splitlines()), 3)
+
+    def test_geometry_diagnostic_is_not_physics_approval(self):
+        from checkhub import rounds
+        self.plan("oldcal", "--runs", "10")
+        self.invoke("submit", self.id, "--yes")
+        work = self.folder/"10/1"
+        hist = work/"hist10.root"
+        hist.write_text("fixture")
+        log = work/"rec10.txt.bosslog"
+        log.write_text("TGeoPgon::Compute...   FATAL Shape solidBSCPhi0 at index 8: Not allowed first two or last two sections at same Z\n"
+                       + str(hist) + " was written\nMdcPerfDataAlg End.\nApplication Manager Finalized successfully\nApplication Manager Terminated successfully\n")
+        rec = self.state()
+        (work/"entries.json").write_text('{"TesAll":2723,"HResAllAve":0}')
+        with patch("checkhub.rounds.subprocess.run") as proc:
+            proc.return_value.returncode = 0
+            rounds.check_result({"package":"oldcal"}, {"run":10}, rec)
+            self.assertEqual(rec["status"], "geometry_review")
+            self.assertEqual(rec["empty_histograms"], ["HResAllAve"])
+            log.write_text("FATAL service failed\n"+log.read_text())
+            rounds.check_result({"package":"oldcal"}, {"run":10}, rec)
+            self.assertEqual(rec["status"], "failed")

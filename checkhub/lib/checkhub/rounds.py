@@ -2,6 +2,7 @@
 import fcntl
 import re
 import time
+import subprocess
 from argparse import Namespace
 from collections import Counter
 from itertools import zip_longest
@@ -75,6 +76,62 @@ def summary(base, plans, records):
     util.write_json(base / "summary.json", totals, indent=2)
 
 
+def check_result(plan, job, rec):
+    """Record the two observed geometry diagnostics separately from other failures."""
+    work = Path(rec["work"])
+    log = work / ("rec%d.txt.bosslog" % job["run"])
+    if not log.exists():
+        return
+    if plan["package"] != "oldcal":
+        history.verify(plan, job, rec, "python3")
+        return
+    with log.open("rb") as fh:
+        fh.seek(max(0, log.stat().st_size - 200000))
+        tail = fh.read().decode(errors="replace")
+    if "Application Manager Terminated successfully" not in tail:
+        return
+    if "FATAL" not in tail:
+        history.verify(plan, job, rec, "python3")
+        return
+    if util.sha256(work / ("rec%d.txt" % job["run"])) != rec["script_sha256"]:
+        raise ValueError("script changed")
+    diagnostics = []
+    with log.open(errors="replace") as fh:
+        for line in fh:
+            if "FATAL" not in line:
+                continue
+            clean = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
+            if not re.fullmatch(r"TGeoPgon::Compute\.\.\.\s+FATAL Shape solidBSCPhi[01] at index [78]: Not allowed first two or last two sections at same Z", clean):
+                rec.update(status="failed", error=clean[:500])
+                return
+            diagnostics.append(clean)
+    hist = work / ("hist%d.root" % job["run"])
+    if not all(marker in tail for marker in ("Application Manager Finalized successfully",
+                                              "MdcPerfDataAlg End.", str(hist) + " was written")):
+        rec.update(status="failed", error="incomplete oldcal output")
+        return
+    rec.update(status="finished", geometry_diagnostics=diagnostics)
+    if not hist.is_file():
+        return
+    with (work / "verify.log").open("w") as out:
+        proc = subprocess.run(["python3", "-c", CHECK_OLDCAL, str(hist), "common", "TesAll", "HResAllAve"],
+                              env=history.runner.child_env(), stdout=out, stderr=subprocess.STDOUT, timeout=120)
+    if proc.returncode == 42:
+        rec["status"] = "failed"
+    elif proc.returncode == 0:
+        result = history.load(work / "entries.json")
+        rec.update(status="geometry_review", entries=result,
+                   empty_histograms=[k for k, n in result.items() if not n])
+
+
+CHECK_OLDCAL = history.CHECK_ROOT.replace("f.Close()", """
+import json, os
+with open(os.path.join(os.path.dirname(sys.argv[1]), 'entries.json'), 'w') as out:
+    json.dump({k: int(folder.FindObjectAny(k).GetEntries()) for k in sys.argv[3:]}, out)
+f.Close()
+""")
+
+
 def tick(base, plans, records, limit, pilot):
     active = 0
     blocked = set()
@@ -82,7 +139,7 @@ def tick(base, plans, records, limit, pilot):
         if rec["status"] in ("submitted", "review", "finished"):
             job = {"run": run}
             before = rec["status"]
-            history.verify(plans[key], job, rec, "python3")
+            check_result(plans[key], job, rec)
             if before != rec["status"]:
                 util.write_json(Path(rec["work"]).parent / "state.json", rec)
             if rec["status"] in ("submitted", "review", "finished"):
@@ -92,7 +149,7 @@ def tick(base, plans, records, limit, pilot):
     queues = []
     for key, plan in plans.items():
         first = records.get((key, plan["jobs"][0]["run"]))
-        if key in blocked or (first and (pilot or first["status"] != "verified")):
+        if key in blocked or (first and (pilot or first["status"] not in ("verified", "geometry_review"))):
             continue
         if sum(r["status"] == "failed" for (k, _), r in records.items() if k == key) >= 5:
             continue
