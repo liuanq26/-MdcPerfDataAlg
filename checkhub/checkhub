@@ -1,0 +1,20 @@
+#!/bin/bash
+# ============================================================
+#  checkhub — 检查包中枢入口
+#
+#    ./checkhub discover
+#    ./checkhub doctor
+#    ./checkhub export --pkg noise --from 95970 --to 96020
+#
+#  BOSS 环境会把 PYTHONPATH 指向 python2.7 的库；这里换成自己的 lib，
+#  再把原值通过 CHECKHUB_ORIG_PYTHONPATH 还给孩子进程（ROOT、boss.condor）。
+# ============================================================
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+
+export CHECKHUB_HOME="${CHECKHUB_HOME:-$HERE}"
+export CHECKHUB_ORIG_PYTHONPATH="${PYTHONPATH:-}"
+export PYTHONPATH="$HERE/lib"
+unset PYTHONHOME
+export PYTHONDONTWRITEBYTECODE=1
+
+exec python3 -m checkhub "$@"

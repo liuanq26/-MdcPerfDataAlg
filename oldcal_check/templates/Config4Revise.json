@@ -1,0 +1,67 @@
+{
+    "ETS_FIX" : {
+        "Ets1MissingSecond" : {
+            "RunRanges" : [
+                {
+                    "From" : 60000,
+                    "To" : 64875
+                }
+            ],
+            "Runs" : [
+            ]
+        },
+    
+        "TimeRoundSwitch" : 64876
+    },
+
+    "MDCID_FIX" : [
+        {
+            "Description" : "exchange layer[20]wire[0-7] <=> layer[42]wire[0-7]",
+            "RunFrom" : 0,
+            "RunTo" : 83488,
+            "Mask" : 65528,
+            "Value1" : 21504,
+            "Value2" : 43008
+        },
+        {
+            "Description" : "exchange layer[20]wire[0-7] <=> layer[42]wire[0-7]",
+            "RunFrom" : 94300,
+            "RunTo" : 94527,
+            "Mask" : 65528,
+            "Value1" : 21504,
+            "Value2" : 43008
+        },
+        {
+            "Description" : "exchange layer[13]wire[8-15] <=> layer[15]wire[8-15]",
+            "RunFrom" : 94207,
+            "RunTo" : 94527,
+            "Mask" : 65528,
+            "Value1" : 6664,
+            "Value2" : 7688
+        },
+        {
+            "Description" : "exchange layer[40]wire[200-207] <=> layer[40]wire[208-215]",
+            "RunFrom" : 0,
+            "RunTo" : 999999,
+            "Mask" : 65528,
+            "Value1" : 20680,
+            "Value2" : 20688
+        },
+        {
+            "Description" : "exchange layer[26]wire[8-15] <=> layer[28]wire[40-47]",
+            "RunFrom" : 66719,
+            "RunTo" : 69292,
+            "Mask" : 65528,
+            "Value1" : 46088,
+            "Value2" : 47144
+        },
+        {
+            "Description" : "exchange layer[26]wire[16-23] <=> layer[30]wire[24-31]",
+            "RunFrom" : 66719,
+            "RunTo" : 69292,
+            "Mask" : 65528,
+            "Value1" : 46096,
+            "Value2" : 48152
+        }
+    ]
+}

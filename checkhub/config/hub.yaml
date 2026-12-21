@@ -1,0 +1,55 @@
+# ============================================================
+#  checkhub — 检查包中枢
+#  软件包目录由 packages 指定；每个包的 README.md 里有 checkhub marker
+# ============================================================
+hub:
+  root: ""
+  name: checkhub
+  # 受管的检查包（包目录，README.md 里带 checkhub marker）
+  packages:
+    - ../oldcal_check
+    - ../noise_check
+  site: state/site          # 站点仓库的 clone（root2json.py 在这里）
+  public: public            # 导出的数据集
+  data_class: test          # test = 公开到 GitHub Pages；prod = 只走内网
+  pages_base: https://liuanq26.github.io/checkhub/data   # checkhub pages 校验用
+  include_self: true        # 触发包自己也由中枢调度（false = 交给正在跑的那个进程）
+  python: python3
+  backup: ../checkhub-backup     # 代码副本（plan 风险项：/scratchfs2 无备份）
+
+data:
+  raw_dir: /besfs8/offline/data/cal/round20/{date}   # run 库原始数据
+  run_regex: '^run_(\d+)_GBB'
+
+publish:
+  default_profile: test
+  profiles:
+    test:
+      data_class: test
+      order: [dir, git]
+      git:
+        repo: https://github.com/liuanq26/checkhub.git
+        branch: main
+        subdir: data
+        push: false
+    prod:
+      data_class: prod
+      order: [rsync]
+      rsync:
+        dest: ""             # user@host:/var/www/checkhub/data/
+
+scheduler:
+  delay_min: 120            # 提交后多久尝试收集
+  backoff_min: [15, 30, 60]
+  max_wait_hours: 6
+  tick_sec: 30
+
+requests:
+  retention_days: 1         # 自动删除超过 N 天的请求（daemon 每 tick 清理；0 = 不清理）
+
+shim:
+  debounce_min: 10
+
+serve:
+  host: 127.0.0.1
+  port: 8765

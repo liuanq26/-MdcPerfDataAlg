@@ -1,0 +1,19 @@
+#!/bin/bash
+# ============================================================
+#  MDC 校准作业提交 —— 无状态，每次强制重提
+#
+#    ./oldcal_submit.exe 260918            提交一天
+#    ./oldcal_submit.exe 260918 260920     提交一段
+#
+#  BOSS 环境会把 PYTHONPATH 指向 python2.7 的库，直接跑 python3 会报错。
+#  这里给 python3 换成自己的 lib，再把原值通过 MDC_ORIG_PYTHONPATH
+#  还给孩子进程（boss.condor 之类仍然拿到完整 BOSS 环境）。
+# ============================================================
+
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+
+export MDC_ORIG_PYTHONPATH="${PYTHONPATH:-}"
+export PYTHONPATH="$HERE/lib"
+unset PYTHONHOME
+
+exec python3 -m oldcal_submit.submit_cli "$@"

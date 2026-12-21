@@ -1,0 +1,36 @@
+diff --git a/tools/root2json.py b/tools/root2json.py
+index ed51f5e..9c3d95d 100644
+--- a/tools/root2json.py
++++ b/tools/root2json.py
+@@ -134,12 +134,25 @@ class _PyRootFile(object):
+         self._walk(f)
+ 
+     def _walk(self, node):
+-        for key in node.GetListOfKeys():
+-            obj = key.ReadObj()
+-            name = obj.GetName()
+-            self.names.setdefault(name, obj)
+-            if obj.InheritsFrom("TDirectory"):
+-                self._walk(obj)
++        # TFile/TDirectory 用 GetListOfKeys，TFolder 用 GetListOfFolders
++        keys_fn = getattr(node, "GetListOfKeys", None)
++        if callable(keys_fn):
++            for key in keys_fn():
++                obj = key.ReadObj()
++                name = obj.GetName()
++                self.names.setdefault(name, obj)
++                if obj.InheritsFrom("TDirectory") or obj.InheritsFrom("TFolder"):
++                    self._walk(obj)
++            return
++        folders_fn = getattr(node, "GetListOfFolders", None)
++        if callable(folders_fn):
++            folders = folders_fn()
++            for i in range(folders.GetEntries()):
++                obj = folders.At(i)
++                name = obj.GetName()
++                self.names.setdefault(name, obj)
++                if obj.InheritsFrom("TDirectory") or obj.InheritsFrom("TFolder"):
++                    self._walk(obj)
+ 
+     def get(self, name):
+         return self.names.get(name)

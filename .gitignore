@@ -1,0 +1,16 @@
+**/__pycache__/
+*.pyc
+*.bak*
+*.log
+*.db*
+*.root
+*.pdf
+.tmp/
+.state/
+state/
+public/
+sandbox/
+*result/
+last.json
+temp.txt
+*.local.yaml

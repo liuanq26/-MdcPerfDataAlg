@@ -1,0 +1,190 @@
+diff --git a/assets/shared.js b/assets/shared.js
+index 025cfb0..1017319 100644
+--- a/assets/shared.js
++++ b/assets/shared.js
+@@ -78,6 +78,7 @@
+   /* ---------------------------------------------------------------- settings */
+   /* default date<->run map (later overridable with a JSON) */
+   var ANCHOR_RUN = 94200, ANCHOR_YMD = "260101";
++  var DATE_MAP = {};
+   var ALGO_DEFAULT = "mean_nsig";
+   var ALGORITHMS = [
+     { id: "mean_nsig", name: "中心σ（Mean ± nσ）" }
+@@ -96,7 +97,18 @@
+     var y = dt.getUTCFullYear() - 2000;
+     return pad2(y) + pad2(dt.getUTCMonth() + 1) + pad2(dt.getUTCDate());
+   }
+-  function dateOfRun(run) { return daysYmd(ymdDays(ANCHOR_YMD) + (parseInt(run, 10) - ANCHOR_RUN)); }
++  function dateOfRun(run) {
++    var key = String(parseInt(run, 10));
++    if (DATE_MAP && DATE_MAP[key]) return DATE_MAP[key];
++    return daysYmd(ymdDays(ANCHOR_YMD) + (parseInt(run, 10) - ANCHOR_RUN));
++  }
++  function refreshDates() {
++    if (typeof document === "undefined") return;
++    [["#startRun","#startDate"],["#endRun","#endDate"],["#checkStartRun","#checkStartDate"],["#checkEndRun","#checkEndDate"]].forEach(function (pair) {
++      var r = $(pair[0]), d = $(pair[1]);
++      if (r && d && r.value !== "") d.value = dateOfRun(r.value);
++    });
++  }
+   function runOfDate(ymd) { return ANCHOR_RUN + (ymdDays(ymd) - ymdDays(ANCHOR_YMD)); }
+ 
+   function defaults() {
+@@ -144,7 +156,7 @@
+     var q;
+     try { q = new URLSearchParams(global.location.search); } catch (e) { return out; }
+     var s = state.settings || loadStored();
+-    ["start", "end", "checkStart", "checkEnd", "m", "n", "minRuns", "minBand", "load"].forEach(function (k) {
++    ["start", "end", "checkStart", "checkEnd", "m", "n", "minRuns", "minBand"].forEach(function (k) {
+       if (q.get(k) !== null && q.get(k) !== "") {
+         var isInt = ["start", "end", "checkStart", "checkEnd", "m", "minRuns"].indexOf(k) >= 0;
+         s[k] = isInt ? parseInt(q.get(k), 10) : parseFloat(q.get(k));
+@@ -155,7 +167,7 @@
+       s.packages = { calib: false, noise: false };
+       q.get("pkg").split(",").forEach(function (k) { if (k in s.packages) s.packages[k] = true; });
+     }
+-    if (q.get("load")) s.source = "disk";
++    if (q.get("load")) { s.source = "disk"; s.load = q.get("load"); }
+     else if (q.get("source") === "local") s.source = "local";
+     else if (q.get("source") === "demo") s.source = "demo";
+     if (q.get("run")) out.run = parseInt(q.get("run"), 10);
+@@ -320,6 +332,18 @@
+       else if (obj.run) runObjs.push(obj);
+     });
+     var manifest = manifests[0] || null;
++    DATE_MAP = (manifest && manifest.dates) ? manifest.dates : {};
++    if (manifest && manifest.runs && manifest.runs.length && typeof document !== "undefined") {
++      var lo = Math.min.apply(null, manifest.runs), hi = Math.max.apply(null, manifest.runs);
++      var sr = parseInt(($("#startRun") || {}).value, 10), er = parseInt(($("#endRun") || {}).value, 10);
++      if (!(sr <= hi && er >= lo)) {
++        if ($("#startRun")) $("#startRun").value = lo;
++        if ($("#endRun")) $("#endRun").value = hi;
++        if ($("#checkStartRun")) $("#checkStartRun").value = lo;
++        if ($("#checkEndRun")) $("#checkEndRun").value = hi;
++      }
++    }
++    if (manifest) refreshDates();
+     var byRun = {}, runs = [], missing = 0;
+     runObjs.forEach(function (obj) {
+       var r = normalizeRun(obj);
+@@ -675,6 +699,7 @@
+   }
+ 
+   function setBadge(text, live) {
++    if (state.dataset && state.dataset.manifest && state.dataset.manifest.env === "test" && String(text).indexOf("测试") !== 0) text = "测试 · " + text;
+     var b = $("#datasetBadge");
+     if (!b) return;
+     b.textContent = text;
+diff --git a/dist/assets/shared.js b/dist/assets/shared.js
+index 025cfb0..1017319 100644
+--- a/dist/assets/shared.js
++++ b/dist/assets/shared.js
+@@ -78,6 +78,7 @@
+   /* ---------------------------------------------------------------- settings */
+   /* default date<->run map (later overridable with a JSON) */
+   var ANCHOR_RUN = 94200, ANCHOR_YMD = "260101";
++  var DATE_MAP = {};
+   var ALGO_DEFAULT = "mean_nsig";
+   var ALGORITHMS = [
+     { id: "mean_nsig", name: "中心σ（Mean ± nσ）" }
+@@ -96,7 +97,18 @@
+     var y = dt.getUTCFullYear() - 2000;
+     return pad2(y) + pad2(dt.getUTCMonth() + 1) + pad2(dt.getUTCDate());
+   }
+-  function dateOfRun(run) { return daysYmd(ymdDays(ANCHOR_YMD) + (parseInt(run, 10) - ANCHOR_RUN)); }
++  function dateOfRun(run) {
++    var key = String(parseInt(run, 10));
++    if (DATE_MAP && DATE_MAP[key]) return DATE_MAP[key];
++    return daysYmd(ymdDays(ANCHOR_YMD) + (parseInt(run, 10) - ANCHOR_RUN));
++  }
++  function refreshDates() {
++    if (typeof document === "undefined") return;
++    [["#startRun","#startDate"],["#endRun","#endDate"],["#checkStartRun","#checkStartDate"],["#checkEndRun","#checkEndDate"]].forEach(function (pair) {
++      var r = $(pair[0]), d = $(pair[1]);
++      if (r && d && r.value !== "") d.value = dateOfRun(r.value);
++    });
++  }
+   function runOfDate(ymd) { return ANCHOR_RUN + (ymdDays(ymd) - ymdDays(ANCHOR_YMD)); }
+ 
+   function defaults() {
+@@ -144,7 +156,7 @@
+     var q;
+     try { q = new URLSearchParams(global.location.search); } catch (e) { return out; }
+     var s = state.settings || loadStored();
+-    ["start", "end", "checkStart", "checkEnd", "m", "n", "minRuns", "minBand", "load"].forEach(function (k) {
++    ["start", "end", "checkStart", "checkEnd", "m", "n", "minRuns", "minBand"].forEach(function (k) {
+       if (q.get(k) !== null && q.get(k) !== "") {
+         var isInt = ["start", "end", "checkStart", "checkEnd", "m", "minRuns"].indexOf(k) >= 0;
+         s[k] = isInt ? parseInt(q.get(k), 10) : parseFloat(q.get(k));
+@@ -155,7 +167,7 @@
+       s.packages = { calib: false, noise: false };
+       q.get("pkg").split(",").forEach(function (k) { if (k in s.packages) s.packages[k] = true; });
+     }
+-    if (q.get("load")) s.source = "disk";
++    if (q.get("load")) { s.source = "disk"; s.load = q.get("load"); }
+     else if (q.get("source") === "local") s.source = "local";
+     else if (q.get("source") === "demo") s.source = "demo";
+     if (q.get("run")) out.run = parseInt(q.get("run"), 10);
+@@ -320,6 +332,18 @@
+       else if (obj.run) runObjs.push(obj);
+     });
+     var manifest = manifests[0] || null;
++    DATE_MAP = (manifest && manifest.dates) ? manifest.dates : {};
++    if (manifest && manifest.runs && manifest.runs.length && typeof document !== "undefined") {
++      var lo = Math.min.apply(null, manifest.runs), hi = Math.max.apply(null, manifest.runs);
++      var sr = parseInt(($("#startRun") || {}).value, 10), er = parseInt(($("#endRun") || {}).value, 10);
++      if (!(sr <= hi && er >= lo)) {
++        if ($("#startRun")) $("#startRun").value = lo;
++        if ($("#endRun")) $("#endRun").value = hi;
++        if ($("#checkStartRun")) $("#checkStartRun").value = lo;
++        if ($("#checkEndRun")) $("#checkEndRun").value = hi;
++      }
++    }
++    if (manifest) refreshDates();
+     var byRun = {}, runs = [], missing = 0;
+     runObjs.forEach(function (obj) {
+       var r = normalizeRun(obj);
+@@ -675,6 +699,7 @@
+   }
+ 
+   function setBadge(text, live) {
++    if (state.dataset && state.dataset.manifest && state.dataset.manifest.env === "test" && String(text).indexOf("测试") !== 0) text = "测试 · " + text;
+     var b = $("#datasetBadge");
+     if (!b) return;
+     b.textContent = text;
+diff --git a/tools/root2json.py b/tools/root2json.py
+index ed51f5e..9c3d95d 100644
+--- a/tools/root2json.py
++++ b/tools/root2json.py
+@@ -134,12 +134,25 @@ class _PyRootFile(object):
+         self._walk(f)
+ 
+     def _walk(self, node):
+-        for key in node.GetListOfKeys():
+-            obj = key.ReadObj()
+-            name = obj.GetName()
+-            self.names.setdefault(name, obj)
+-            if obj.InheritsFrom("TDirectory"):
+-                self._walk(obj)
++        # TFile/TDirectory 用 GetListOfKeys，TFolder 用 GetListOfFolders
++        keys_fn = getattr(node, "GetListOfKeys", None)
++        if callable(keys_fn):
++            for key in keys_fn():
++                obj = key.ReadObj()
++                name = obj.GetName()
++                self.names.setdefault(name, obj)
++                if obj.InheritsFrom("TDirectory") or obj.InheritsFrom("TFolder"):
++                    self._walk(obj)
++            return
++        folders_fn = getattr(node, "GetListOfFolders", None)
++        if callable(folders_fn):
++            folders = folders_fn()
++            for i in range(folders.GetEntries()):
++                obj = folders.At(i)
++                name = obj.GetName()
++                self.names.setdefault(name, obj)
++                if obj.InheritsFrom("TDirectory") or obj.InheritsFrom("TFolder"):
++                    self._walk(obj)
+ 
+     def get(self, name):
+         return self.names.get(name)
