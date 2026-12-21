@@ -1,4 +1,5 @@
 # checkhub 使用说明
+合并 RAW 全轮次生产见 [ROUNDS.md](ROUNDS.md)。
 ## 按日期批量提交
 
 在已加载 BOSS 环境的集群节点，从 checkhub 目录执行。一个日期对应一次检查包调用，包内会为当天各 Run 生成作业。无需输入 Run 号。
